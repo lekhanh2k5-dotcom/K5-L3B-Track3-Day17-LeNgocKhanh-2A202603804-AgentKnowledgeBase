@@ -45,8 +45,63 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    title = page["title"]
+    out: list[dict] = []
+    path: list[tuple[int, str]] = []   # stack (level, heading), không chứa H1
+    buf: list[str] = []
+    in_code = False
+
+    def crumb() -> str:
+        return " > ".join([title] + [h for _, h in path])
+
+    def flush() -> None:
+        body = "\n".join(buf).strip()
+        buf.clear()
+        if not body:                      # bỏ section rỗng
+            return
+        c = crumb()
+        for piece in _split_paragraphs(body, max_chars):
+            out.append(_chunk(page, len(out), c, f"{c}\n\n{piece}"))
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line):            # ``` mở/đóng code block
+            in_code = not in_code
+            buf.append(line)
+            continue
+        m = None if in_code else _HEADING.match(line)
+        if m:
+            flush()                       # đóng section cũ TRƯỚC khi đổi path
+            level, heading = len(m.group(1)), m.group(2).strip()
+            while path and path[-1][0] >= level:
+                path.pop()
+            if level > 1:                 # H1 = page title, không đẩy vào path
+                path.append((level, heading))
+            continue                      # dòng heading không nằm trong body
+        buf.append(line)
+
+    flush()                               # section cuối file
+    return out
+
+
+def _fence_open(text: str) -> bool:
+    """True nếu text đang ở trong một code block chưa đóng."""
+    return sum(1 for l in text.splitlines() if _FENCE.match(l)) % 2 == 1
+
+
+def _split_paragraphs(body: str, max_chars: int) -> list[str]:
+    if len(body) <= max_chars:
+        return [body]
+    pieces, cur = [], ""
+    for para in body.split("\n\n"):
+        too_long = cur and len(cur) + 2 + len(para) > max_chars
+        if too_long and not _fence_open(cur):   # chỉ cắt khi fence đã đóng
+            pieces.append(cur)
+            cur = para
+        else:
+            cur = f"{cur}\n\n{para}" if cur else para
+    if cur:
+        pieces.append(cur)
+    return pieces
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
